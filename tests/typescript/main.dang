@@ -1,0 +1,35 @@
+type TypescriptSdkTestSuite {
+  let source: Directory!
+
+  new(
+    """
+    TypeScript SDK source.
+    """
+    source: Directory! = Dagger.git("https://github.com/restatedev/sdk-typescript.git").head.tree,
+  ) {
+    self.source = source
+
+    self
+  }
+
+  """
+  Run the SDK conformance tests against TypeScript SDK test services built from source.
+  """
+  pub run(
+    """
+    Test suite to run. Defaults to the upstream default suite.
+    """
+    testSuite: String! = "default",
+    """
+    Optional test class name or fully-qualified class name.
+    """
+    testName: String! = "",
+  ): Directory! @check {
+    Dagger.restateSdkTestSuite.run(
+      self.source.dockerBuild(dockerfile: "packages/tests/restate-e2e-services/Dockerfile"),
+      testSuite,
+      testName,
+      self.source.file("packages/tests/restate-e2e-services/exclusions.yaml"),
+    )
+  }
+}

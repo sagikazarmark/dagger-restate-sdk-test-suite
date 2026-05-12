@@ -1,0 +1,13 @@
+{
+  "name": "python-sdk-test-suite",
+  "engineVersion": "v0.20.8",
+  "sdk": {
+    "source": "dang"
+  },
+  "dependencies": [
+    {
+      "name": "restate-sdk-test-suite",
+      "source": "../.."
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+exclusions:
+  "default":
+  - "dev.restate.sdktesting.tests.WorkflowAPI.setAndResolve"
+  - "dev.restate.sdktesting.tests.Combinators.awakeableOrTimeoutUsingAwakeableTimeoutCommand"
+  - "dev.restate.sdktesting.tests.Combinators.firstSuccessfulCompletedAwakeable"
+  - "dev.restate.sdktesting.tests.ServiceToServiceCommunication.oneWayCallWithDelay"
+  - "dev.restate.sdktesting.tests.Sleep.manySleeps"
+  - "dev.restate.sdktesting.tests.Cancellation.cancelFromContext"
+  - "dev.restate.sdktesting.tests.Cancellation.cancelFromAdminAPI"
+  - "dev.restate.sdktesting.tests.UserErrors.sideEffectWithTerminalError"
+  - "dev.restate.sdktesting.tests.UserErrors.failSeveralTimes"
+  - "dev.restate.sdktesting.tests.UserErrors.internalCallFailurePropagation"
+  - "dev.restate.sdktesting.tests.UserErrors.internalCallFailurePropagationWithMetadata"
+  - "dev.restate.sdktesting.tests.UserErrors.sideEffectWithTerminalErrorWithMetadata"
+  - "dev.restate.sdktesting.tests.UserErrors.failSeveralTimesWithMetadata"
+  - "dev.restate.sdktesting.tests.UserErrors.invokeTerminallyFailingCallWithMetadata"
+  - "dev.restate.sdktesting.tests.UserErrors.invokeTerminallyFailingCall"

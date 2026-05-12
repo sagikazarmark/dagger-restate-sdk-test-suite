@@ -1,0 +1,35 @@
+type PythonSdkTestSuite {
+  let source: Directory!
+
+  new(
+    """
+    Python SDK source.
+    """
+    source: Directory! = Dagger.git("https://github.com/restatedev/sdk-python.git").head.tree,
+  ) {
+    self.source = source
+
+    self
+  }
+
+  """
+  Run the SDK conformance tests against Python SDK test services built from source.
+  """
+  pub run(
+    """
+    Test suite to run. Defaults to the upstream default suite.
+    """
+    testSuite: String! = "default",
+    """
+    Optional test class name or fully-qualified class name.
+    """
+    testName: String! = "",
+  ): Directory! @check {
+    Dagger.restateSdkTestSuite.run(
+      self.source.dockerBuild(dockerfile: "test-services/Dockerfile"),
+      testSuite,
+      testName,
+      currentModule.source.file("exclusions.yaml"),
+    )
+  }
+}

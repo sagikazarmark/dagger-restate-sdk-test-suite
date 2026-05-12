@@ -1,0 +1,204 @@
+type RestateSdkTestSuite {
+  let testSuite: Directory!
+  let restateContainer: Container!
+  let builder: Container!
+  let runner: Container!
+  let gradleCache: CacheVolume!
+  let gradleWrapperCache: CacheVolume!
+
+  new(
+    """
+    SDK test suite source used to build the test suite.
+    """
+    testSuite: Directory! = Dagger.git("https://github.com/sagikazarmark/sdk-test-suite.git").branch("external").tree,
+    """
+    Restate version used to test the SDK against.
+    """
+    restateVersion: String! = "latest",
+    """
+    Container used to run the test suite.
+    """
+    restateContainer: Container! = Dagger.container.from("docker.restate.dev/restatedev/restate:" + restateVersion),
+    """
+    JDK major version used to build and run the test suite.
+    """
+    javaVersion: String! = "21",
+    """
+    Container used to build the test suite.
+    """
+    builder: Container! = Dagger.container.from("eclipse-temurin:" + javaVersion + "-jdk"),
+    """
+    Container used to run the test suite.
+    """
+    runner: Container! = Dagger.container.from("eclipse-temurin:" + javaVersion + "-jre"),
+    """
+    Gradle cache volume used to cache Gradle dependencies.
+    """
+    gradleCache: CacheVolume! = Dagger.cacheVolume("restate-sdk-test-suite-gradle-cache"),
+    """
+    Gradle wrapper cache volume used to cache Gradle wrapper files.
+    """
+    gradleWrapperCache: CacheVolume! = Dagger.cacheVolume("restate-sdk-test-suite-gradle-wrapper-cache"),
+  ) {
+    self.testSuite = testSuite
+    self.restateContainer = restateContainer
+    self.builder = builder
+    self.runner = runner
+    self.gradleCache = gradleCache
+    self.gradleWrapperCache = gradleWrapperCache
+
+    self
+  }
+
+  let requestSigningKey: String! {
+    "publickeyv1_ChjENKeMvCtRnqG2mrBK1HmPKufgFUc98K8B3ononQvp"
+  }
+
+  let requestSigningPrivateKey: String! {
+    "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIHsQRVQ+AZX9/Yy1b0Zw+OA+bb7xDxGsAd5kB45jZhoc\n-----END PRIVATE KEY-----\n"
+  }
+
+  let buildContainer: Container! {
+    self
+      .builder
+      .withMountedCache("/root/.gradle/caches", self.gradleCache)
+      .withMountedCache("/root/.gradle/wrapper", self.gradleWrapperCache)
+      .withWorkdir("/work")
+      .withMountedDirectory(".", self.testSuite)
+      .withExec(["./gradlew", "shadowJar"])
+  }
+
+  pub testerJar: File! {
+    self.buildContainer.file("/work/build/libs/restate-sdk-test-suite-1.0-SNAPSHOT-all.jar")
+  }
+
+  let runtime: Service! {
+    self
+      .restateContainer
+      .withEnvVariable("RESTATE_NETWORKING__HTTP2_KEEP_ALIVE_INTERVAL", "4s")
+      .withEnvVariable("RESTATE_NETWORKING__HTTP2_KEEP_ALIVE_TIMEOUT", "20s")
+      .withEnvVariable("RESTATE_CLUSTER_NAME", "dagger-sdk-test-suite")
+      .withEnvVariable("RESTATE_AUTO_PROVISION", "true")
+      .withEnvVariable("RESTATE_BIFROST__DEFAULT_PROVIDER", "replicated")
+      .withEnvVariable(
+        "RESTATE_BIFROST__REPLICATED_LOGLET__DEFAULT_LOG_REPLICATION",
+        "1",
+      )
+      .withEnvVariable("RESTATE_ROLES", "[worker,http-ingress,log-server,admin,metadata-server]")
+      .withEnvVariable("RESTATE_METADATA_SERVER__TYPE", "replicated")
+      .withEnvVariable("RESTATE_METADATA_CLIENT__ADDRESSES", "[http://runtime:5122]")
+      .withEnvVariable("RESTATE_ADVERTISED_ADDRESS", "http://runtime:5122")
+      .withEnvVariable("RESTATE_ADMIN__BIND_ADDRESS", "0.0.0.0:9070")
+      .withEnvVariable("RESTATE_INGRESS__BIND_ADDRESS", "0.0.0.0:8080")
+      .withEnvVariable("RESTATE_BASE_DIR", "/state")
+      .withNewFile("/a.pem", self.requestSigningPrivateKey)
+      .withEnvVariable("RESTATE_REQUEST_IDENTITY_PRIVATE_KEY_PEM_FILE", "/a.pem")
+      .withEnvVariable("DO_NOT_TRACK", "true")
+      .withExposedPort(8080)
+      .withExposedPort(9070)
+      .withExposedPort(5122)
+      .asService
+      .withHostname("runtime")
+  }
+
+  let sdkService(
+    sdkApp: Container!,
+    runtime: Service!,
+    name: String!,
+    services: String!,
+    requestSigningKey: String! = "",
+  ): Service! {
+    let service = sdkApp
+      .withServiceBinding("runtime", runtime)
+      .withEnvVariable("PORT", "9080")
+      .withEnvVariable("RESTATE_URI", "http://runtime:8080/")
+      .withExposedPort(9080)
+
+    if (services != "") {
+      service = service.withEnvVariable("SERVICES", services)
+    }
+
+    if (requestSigningKey != "") {
+      service = service.withEnvVariable("E2E_REQUEST_SIGNING", requestSigningKey)
+      service = service.withEnvVariable("E2E_REQUEST_SIGNING_ENV", requestSigningKey)
+    }
+
+    service.asService.withHostname(name)
+  }
+
+  let testArgs(
+    testSuite: String!,
+    testName: String!,
+    exclusionsFile: File = null,
+  ): [String!]! {
+    let args = [
+      "java", "-jar", "/app/restate-sdk-test-suite.jar",
+      "external",
+      "--test-suite", testSuite,
+      "--runtime-ingress-url", "http://runtime:8080/",
+      "--runtime-admin-url", "http://runtime:9070/",
+      "--service-url", "default-service=http://default-service:9080/",
+      "--service-url", "service-with-request-signing=http://signing-service:9080/",
+      "--report-dir", "/test-report",
+    ]
+
+    if (exclusionsFile != null) {
+      args += ["--exclusions-file", "/inputs/exclusions.yaml"]
+    }
+
+    if (testName != "") {
+      args += ["--test-name", testName]
+    }
+
+    args
+  }
+
+  """
+  Run the SDK conformance tests with Dagger-owned Restate and SDK service containers.
+  """
+  pub run(
+    """
+    SDK app container to test. It must start the test service app when run with PORT, SERVICES, and RESTATE_URI env vars.
+    """
+    sdkApp: Container!,
+    """
+    Test suite to run. Defaults to the upstream default suite.
+    """
+    testSuite: String! = "default",
+    """
+    Optional test class name or fully-qualified class name.
+    """
+    testName: String! = "",
+    """
+    Optional sdk-test-suite exclusions file to apply to the run.
+    """
+    exclusionsFile: File = null,
+  ): Directory! @check {
+    let runtime = self.runtime
+    let defaultService = self.sdkService(sdkApp, runtime, "default-service", "")
+    let signingService = self.sdkService(
+      sdkApp,
+      runtime,
+      "signing-service",
+      "Counter",
+      self.requestSigningKey,
+    )
+
+    let runner = self
+      .runner
+      .withWorkdir("/work")
+      .withFile("/app/restate-sdk-test-suite.jar", self.testerJar)
+      .withServiceBinding("runtime", runtime)
+      .withServiceBinding("default-service", defaultService)
+      .withServiceBinding("service-with-request-signing", signingService)
+
+    if (exclusionsFile != null) {
+      runner = runner.withFile("/inputs/exclusions.yaml", exclusionsFile)
+    }
+
+    runner
+      .withExec(self.testArgs(testSuite, testName, exclusionsFile))
+      .directory("/test-report")
+  }
+
+}
