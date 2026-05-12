@@ -1,13 +1,19 @@
 type PythonSdkTestSuite {
   let source: Directory!
+  let testerSource: Directory!
 
   new(
     """
     Python SDK source.
     """
     source: Directory! = Dagger.git("https://github.com/restatedev/sdk-python.git").head.tree,
+    """
+    SDK test suite source used to build the tester.
+    """
+    testerSource: Directory! = Dagger.git("https://github.com/sagikazarmark/sdk-test-suite.git").branch("external").tree,
   ) {
     self.source = source
+    self.testerSource = testerSource
 
     self
   }
@@ -25,8 +31,51 @@ type PythonSdkTestSuite {
     """
     testName: String! = "",
   ): Directory! @check {
-    Dagger.restateSdkTestSuite.run(
+    Dagger.restateSdkTestSuite(testSuite: self.testerSource).run(
       self.source.dockerBuild(dockerfile: "test-services/Dockerfile"),
+      testSuite,
+      testName,
+      currentModule.source.file("exclusions.yaml"),
+    )
+  }
+
+  """
+  Run one SDK conformance test class or fully-qualified test name against Python SDK test services built from source with a fresh Dagger service graph.
+  """
+  pub runClass(
+    """
+    Test suite to run. Defaults to the upstream default suite.
+    """
+    testSuite: String! = "default",
+    """
+    Test class name or fully-qualified test name.
+    """
+    testName: String!,
+  ): Directory! @check {
+    Dagger.restateSdkTestSuite(testSuite: self.testerSource).runClass(
+      self.source.dockerBuild(dockerfile: "test-services/Dockerfile"),
+      testSuite,
+      testName,
+      currentModule.source.file("exclusions.yaml"),
+    )
+  }
+
+  """
+  List SDK conformance test classes selected by the Python exclusions file.
+
+  Until the default tester source includes list-classes, pass a local tester checkout with --tester-source before the function name.
+  """
+  pub listClasses(
+    """
+    Test suite to inspect. Defaults to the upstream default suite.
+    """
+    testSuite: String! = "default",
+    """
+    Optional test class name or fully-qualified class name.
+    """
+    testName: String! = "",
+  ): String! {
+    Dagger.restateSdkTestSuite(testSuite: self.testerSource).listClasses(
       testSuite,
       testName,
       currentModule.source.file("exclusions.yaml"),

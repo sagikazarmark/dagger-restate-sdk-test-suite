@@ -72,12 +72,12 @@ type RestateSdkTestSuite {
     self.buildContainer.file("/work/build/libs/restate-sdk-test-suite-1.0-SNAPSHOT-all.jar")
   }
 
-  let runtime: Service! {
+  let runtime(isolationKey: String! = "suite"): Service! {
     self
       .restateContainer
       .withEnvVariable("RESTATE_NETWORKING__HTTP2_KEEP_ALIVE_INTERVAL", "4s")
       .withEnvVariable("RESTATE_NETWORKING__HTTP2_KEEP_ALIVE_TIMEOUT", "20s")
-      .withEnvVariable("RESTATE_CLUSTER_NAME", "dagger-sdk-test-suite")
+      .withEnvVariable("RESTATE_CLUSTER_NAME", "dagger-sdk-test-suite-" + isolationKey)
       .withEnvVariable("RESTATE_AUTO_PROVISION", "true")
       .withEnvVariable("RESTATE_BIFROST__DEFAULT_PROVIDER", "replicated")
       .withEnvVariable(
@@ -106,12 +106,14 @@ type RestateSdkTestSuite {
     runtime: Service!,
     name: String!,
     services: String!,
+    isolationKey: String! = "suite",
     requestSigningKey: String! = "",
   ): Service! {
     let service = sdkApp
       .withServiceBinding("runtime", runtime)
       .withEnvVariable("PORT", "9080")
       .withEnvVariable("RESTATE_URI", "http://runtime:8080/")
+      .withEnvVariable("SDK_TEST_SUITE_CLASS", isolationKey)
       .withExposedPort(9080)
 
     if (services != "") {
@@ -153,6 +155,70 @@ type RestateSdkTestSuite {
     args
   }
 
+  let listClassesArgs(
+    testSuite: String!,
+    testName: String!,
+    exclusionsFile: File = null,
+  ): [String!]! {
+    let args = [
+      "java", "-jar", "/app/restate-sdk-test-suite.jar",
+      "list-classes",
+      "--test-suite", testSuite,
+      "--mode", "external",
+    ]
+
+    if (exclusionsFile != null) {
+      args += ["--exclusions-file", "/inputs/exclusions.yaml"]
+    }
+
+    if (testName != "") {
+      args += ["--test-name", testName]
+    }
+
+    args
+  }
+
+  let runWithIsolation(
+    sdkApp: Container!,
+    testSuite: String!,
+    testName: String!,
+    exclusionsFile: File = null,
+    isolationKey: String!,
+  ): Directory! {
+    let runtime = self.runtime(isolationKey)
+    let defaultService = self.sdkService(
+      sdkApp,
+      runtime,
+      "default-service",
+      "",
+      isolationKey,
+    )
+    let signingService = self.sdkService(
+      sdkApp,
+      runtime,
+      "signing-service",
+      "Counter",
+      isolationKey,
+      self.requestSigningKey,
+    )
+
+    let runner = self
+      .runner
+      .withWorkdir("/work")
+      .withFile("/app/restate-sdk-test-suite.jar", self.testerJar)
+      .withServiceBinding("runtime", runtime)
+      .withServiceBinding("default-service", defaultService)
+      .withServiceBinding("service-with-request-signing", signingService)
+
+    if (exclusionsFile != null) {
+      runner = runner.withFile("/inputs/exclusions.yaml", exclusionsFile)
+    }
+
+    runner
+      .withExec(self.testArgs(testSuite, testName, exclusionsFile))
+      .directory("/test-report")
+  }
+
   """
   Run the SDK conformance tests with Dagger-owned Restate and SDK service containers.
   """
@@ -174,31 +240,85 @@ type RestateSdkTestSuite {
     """
     exclusionsFile: File = null,
   ): Directory! @check {
-    let runtime = self.runtime
-    let defaultService = self.sdkService(sdkApp, runtime, "default-service", "")
-    let signingService = self.sdkService(
+    self.runWithIsolation(
       sdkApp,
-      runtime,
-      "signing-service",
-      "Counter",
-      self.requestSigningKey,
+      testSuite,
+      testName,
+      exclusionsFile,
+      "suite-" + testSuite,
+    )
+  }
+
+  """
+  Runs one test class or fully-qualified test name with a fresh Dagger service graph.
+  """
+  pub runClass(
+    """
+    SDK app container to test. It must start the test service app when run with PORT, SERVICES, and RESTATE_URI env vars.
+    """
+    sdkApp: Container!,
+    """
+    Test suite to run. Defaults to the upstream default suite.
+    """
+    testSuite: String! = "default",
+    """
+    Test class name or fully-qualified test name.
+    """
+    testName: String!,
+    """
+    Optional sdk-test-suite exclusions file to apply to the run.
+    """
+    exclusionsFile: File = null,
+  ): Directory! @check {
+    let result = self.runWithIsolation(
+      sdkApp,
+      testSuite,
+      testName,
+      exclusionsFile,
+      "class-" + testSuite + "-" + testName,
     )
 
+    if (testName == "") {
+      result = Dagger
+        .container
+        .from("alpine:latest")
+        .withExec(["sh", "-c", "echo 'runClass requires testName' >&2; exit 1"])
+        .directory("/")
+    }
+
+    result
+  }
+
+  """
+  List test classes selected by the test suite, optional test name, exclusions, and external-mode support filters.
+
+  Until the default tester source includes list-classes, pass a local tester checkout with --test-suite before the function name.
+  """
+  pub listClasses(
+    """
+    Test suite to inspect. Defaults to the upstream default suite.
+    """
+    testSuite: String! = "default",
+    """
+    Optional test class name or fully-qualified class name.
+    """
+    testName: String! = "",
+    """
+    Optional sdk-test-suite exclusions file to apply while listing classes.
+    """
+    exclusionsFile: File = null,
+  ): String! {
     let runner = self
       .runner
       .withWorkdir("/work")
       .withFile("/app/restate-sdk-test-suite.jar", self.testerJar)
-      .withServiceBinding("runtime", runtime)
-      .withServiceBinding("default-service", defaultService)
-      .withServiceBinding("service-with-request-signing", signingService)
 
     if (exclusionsFile != null) {
       runner = runner.withFile("/inputs/exclusions.yaml", exclusionsFile)
     }
 
     runner
-      .withExec(self.testArgs(testSuite, testName, exclusionsFile))
-      .directory("/test-report")
+      .withExec(self.listClassesArgs(testSuite, testName, exclusionsFile))
+      .stdout
   }
-
 }
